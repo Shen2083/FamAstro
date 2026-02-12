@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Game of Life · Wallpaper Edition</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Syne+Mono&family=Outfit:wght@200;400;600&display=swap');
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: #05060a;
+    color: #c8d6e5;
+    font-family: 'Outfit', sans-serif;
+    font-weight: 200;
+    overflow: hidden;
+    height: 100vh;
+    width: 100vw;
+    cursor: crosshair;
+  }
+
+  canvas {
+    display: block;
+    position: absolute;
+    top: 0; left: 0;
+  }
+
+  /* Controls overlay */
+  .controls {
+    position: fixed;
+    bottom: 28px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    z-index: 10;
+    background: rgba(8, 10, 18, 0.7);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border: 1px solid rgba(100, 220, 255, 0.08);
+    border-radius: 48px;
+    padding: 8px 20px;
+    transition: opacity 0.4s;
+  }
+
+  .controls:hover { opacity: 1 !important; }
+
+  .btn {
+    background: none;
+    border: 1px solid rgba(100, 220, 255, 0.15);
+    color: #8ec8e8;
+    font-family: 'Syne Mono', monospace;
+    font-size: 11px;
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+    padding: 7px 16px;
+    border-radius: 24px;
+    cursor: pointer;
+    transition: all 0.25s;
+    white-space: nowrap;
+  }
+
+  .btn:hover {
+    background: rgba(100, 220, 255, 0.08);
+    border-color: rgba(100, 220, 255, 0.35);
+    color: #b8e8ff;
+    box-shadow: 0 0 18px rgba(100, 220, 255, 0.1);
+  }
+
+  .btn.active {
+    background: rgba(100, 220, 255, 0.12);
+    border-color: rgba(100, 220, 255, 0.4);
+    color: #d0f0ff;
+  }
+
+  .sep {
+    width: 1px;
+    height: 20px;
+    background: rgba(100, 220, 255, 0.1);
+    margin: 0 6px;
+  }
+
+  .stats {
+    font-family: 'Syne Mono', monospace;
+    font-size: 10px;
+    letter-spacing: 1px;
+    color: rgba(140, 200, 230, 0.5);
+    padding: 0 8px;
+    min-width: 120px;
+    text-align: center;
+  }
+
+  /* Title */
+  .title {
+    position: fixed;
+    top: 24px;
+    left: 32px;
+    z-index: 10;
+    pointer-events: none;
+    opacity: 0;
+    animation: fadeIn 2s 0.5s forwards;
+  }
+
+  .title h1 {
+    font-family: 'Syne Mono', monospace;
+    font-size: 13px;
+    font-weight: 400;
+    letter-spacing: 4px;
+    text-transform: uppercase;
+    color: rgba(100, 220, 255, 0.25);
+  }
+
+  .title p {
+    font-size: 10px;
+    letter-spacing: 2px;
+    color: rgba(100, 220, 255, 0.12);
+    margin-top: 4px;
+  }
+
+  /* Speed slider */
+  .speed-wrap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .speed-label {
+    font-family: 'Syne Mono', monospace;
+    font-size: 9px;
+    letter-spacing: 1px;
+    color: rgba(140, 200, 230, 0.4);
+    text-transform: uppercase;
+  }
+
+  input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 70px;
+    height: 3px;
+    background: rgba(100, 220, 255, 0.12);
+    border-radius: 2px;
+    outline: none;
+    cursor: pointer;
+  }
+
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: rgba(100, 220, 255, 0.5);
+    border: 1px solid rgba(100, 220, 255, 0.3);
+    cursor: pointer;
+  }
+
+  @keyframes fadeIn {
+    to { opacity: 1; }
+  }
+</style>
+</head>
+<body>
+
+<div class="title">
+  <h1>Game of Life</h1>
+  <p>Wallpaper Edition · Click to draw · Drag to paint</p>
+</div>
+
+<canvas id="grid"></canvas>
+<canvas id="glow"></canvas>
+
+<div class="controls" id="controls">
+  <button class="btn active" id="btnPlay">▌▌ Pause</button>
+  <button class="btn" id="btnStep">Step</button>
+  <button class="btn" id="btnClear">Clear</button>
+  <button class="btn" id="btnSeed">Reseed</button>
+  <div class="sep"></div>
+  <div class="speed-wrap">
+    <span class="speed-label">Speed</span>
+    <input type="range" id="speed" min="1" max="30" value="10">
+  </div>
+  <div class="sep"></div>
+  <div class="stats" id="stats">Gen 0 · 0 alive</div>
+</div>
+
+<script>
+// ─── Config ─────────────────────────────────────
+const CELL_SIZE = 8;
+const MAX_AGE = 80;
+
+// ─── Canvas setup ───────────────────────────────
+const gridCanvas = document.getElementById('grid');
+const glowCanvas = document.getElementById('glow');
+const gCtx = gridCanvas.getContext('2d');
+const bCtx = glowCanvas.getContext('2d');
+
+let W, H, cols, rows;
+let grid, nextGrid;
+let generation = 0;
+let running = true;
+let fps = 10;
+let lastTick = 0;
+let mouseDown = false;
+let mouseVal = 1;
+
+function resize() {
+  W = window.innerWidth;
+  H = window.innerHeight;
+  gridCanvas.width = glowCanvas.width = W;
+  gridCanvas.height = glowCanvas.height = H;
+  const newCols = Math.ceil(W / CELL_SIZE);
+  const newRows = Math.ceil(H / CELL_SIZE);
+
+  const oldGrid = grid;
+  const oldCols = cols;
+  const oldRows = rows;
+
+  cols = newCols;
+  rows = newRows;
+  grid = new Int16Array(cols * rows);
+  nextGrid = new Int16Array(cols * rows);
+
+  if (oldGrid) {
+    const mc = Math.min(oldCols, cols);
+    const mr = Math.min(oldRows, rows);
+    for (let y = 0; y < mr; y++) {
+      for (let x = 0; x < mc; x++) {
+        grid[y * cols + x] = oldGrid[y * oldCols + x];
+      }
+    }
+  }
+}
+
+// ─── Color palette (bioluminescent) ─────────────
+function cellColor(age) {
+  const t = Math.min(age / MAX_AGE, 1);
+
+  // Young: electric cyan → Mid: vivid magenta → Old: warm gold
+  let r, g, b;
+  if (t < 0.3) {
+    const s = t / 0.3;
+    r = 30 + s * 120;
+    g = 220 - s * 80;
+    b = 255 - s * 50;
+  } else if (t < 0.65) {
+    const s = (t - 0.3) / 0.35;
+    r = 150 + s * 80;
+    g = 140 - s * 80;
+    b = 205 - s * 60;
+  } else {
+    const s = (t - 0.65) / 0.35;
+    r = 230 + s * 25;
+    g = 60 + s * 140;
+    b = 145 - s * 100;
+  }
+
+  return { r: Math.round(r), g: Math.round(g), b: Math.round(b) };
+}
+
+function cellAlpha(age) {
+  // Quick fade-in, then stable
+  if (age <= 2) return 0.5 + age * 0.2;
+  return 0.85 + Math.min(age / MAX_AGE, 1) * 0.15;
+}
+
+// ─── Seed ───────────────────────────────────────
+function seed(density = 0.28) {
+  generation = 0;
+  for (let i = 0; i < grid.length; i++) {
+    grid[i] = Math.random() < density ? 1 : 0;
+  }
+}
+
+// ─── Simulation ─────────────────────────────────
+function step() {
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < cols; x++) {
+      let neighbors = 0;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dy === 0) continue;
+          const nx = (x + dx + cols) % cols;
+          const ny = (y + dy + rows) % rows;
+          if (grid[ny * cols + nx] > 0) neighbors++;
+        }
+      }
+
+      const idx = y * cols + x;
+      const alive = grid[idx] > 0;
+
+      if (alive) {
+        nextGrid[idx] = (neighbors === 2 || neighbors === 3)
+          ? Math.min(grid[idx] + 1, 32000)
+          : 0;
+      } else {
+        nextGrid[idx] = (neighbors === 3) ? 1 : 0;
+      }
+    }
+  }
+
+  [grid, nextGrid] = [nextGrid, grid];
+  generation++;
+}
+
+// ─── Rendering ──────────────────────────────────
+function render() {
+  // Clear
+  gCtx.fillStyle = '#05060a';
+  gCtx.fillRect(0, 0, W, H);
+
+  // Subtle grid lines
+  gCtx.strokeStyle = 'rgba(100, 220, 255, 0.018)';
+  gCtx.lineWidth = 0.5;
+  for (let x = 0; x <= cols; x++) {
+    gCtx.beginPath();
+    gCtx.moveTo(x * CELL_SIZE, 0);
+    gCtx.lineTo(x * CELL_SIZE, H);
+    gCtx.stroke();
+  }
+  for (let y = 0; y <= rows; y++) {
+    gCtx.beginPath();
+    gCtx.moveTo(0, y * CELL_SIZE);
+    gCtx.lineTo(W, y * CELL_SIZE);
+    gCtx.stroke();
+  }
+
+  // Draw cells
+  let aliveCount = 0;
+  const pad = 1;
+  const size = CELL_SIZE - pad * 2;
+
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < cols; x++) {
+      const age = grid[y * cols + x];
+      if (age <= 0) continue;
+      aliveCount++;
+
+      const { r, g, b } = cellColor(age);
+      const a = cellAlpha(age);
+      const px = x * CELL_SIZE + pad;
+      const py = y * CELL_SIZE + pad;
+
+      // Cell body
+      gCtx.fillStyle = `rgba(${r},${g},${b},${a})`;
+      gCtx.beginPath();
+      gCtx.roundRect(px, py, size, size, 1.5);
+      gCtx.fill();
+
+      // Inner highlight
+      if (age > 3) {
+        const ha = Math.min((age - 3) / 20, 0.4);
+        gCtx.fillStyle = `rgba(255,255,255,${ha})`;
+        gCtx.beginPath();
+        gCtx.roundRect(px + 1, py + 1, size - 2, size - 2, 1);
+        gCtx.fill();
+      }
+    }
+  }
+
+  // Glow pass (bloom effect)
+  bCtx.clearRect(0, 0, W, H);
+  bCtx.filter = 'blur(10px)';
+  bCtx.globalAlpha = 0.35;
+  bCtx.drawImage(gridCanvas, 0, 0);
+  bCtx.filter = 'blur(24px)';
+  bCtx.globalAlpha = 0.15;
+  bCtx.drawImage(gridCanvas, 0, 0);
+  bCtx.filter = 'none';
+  bCtx.globalAlpha = 1;
+
+  // Stats
+  document.getElementById('stats').textContent =
+    `Gen ${generation.toLocaleString()} · ${aliveCount.toLocaleString()} alive`;
+}
+
+// ─── Main loop ──────────────────────────────────
+function loop(ts) {
+  requestAnimationFrame(loop);
+
+  if (running) {
+    const interval = 1000 / fps;
+    if (ts - lastTick >= interval) {
+      step();
+      lastTick = ts;
+    }
+  }
+
+  render();
+}
+
+// ─── Mouse interaction ──────────────────────────
+function cellAt(e) {
+  const x = Math.floor(e.clientX / CELL_SIZE);
+  const y = Math.floor(e.clientY / CELL_SIZE);
+  return { x: Math.max(0, Math.min(x, cols - 1)), y: Math.max(0, Math.min(y, rows - 1)) };
+}
+
+function paint(e) {
+  const { x, y } = cellAt(e);
+  // Paint a small brush (3×3)
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const nx = (x + dx + cols) % cols;
+      const ny = (y + dy + rows) % rows;
+      grid[ny * cols + nx] = mouseVal;
+    }
+  }
+}
+
+glowCanvas.addEventListener('mousedown', (e) => {
+  mouseDown = true;
+  const { x, y } = cellAt(e);
+  mouseVal = grid[y * cols + x] > 0 ? 0 : 1;
+  paint(e);
+});
+
+glowCanvas.addEventListener('mousemove', (e) => {
+  if (mouseDown) paint(e);
+});
+
+window.addEventListener('mouseup', () => mouseDown = false);
+
+// Touch support
+glowCanvas.addEventListener('touchstart', (e) => {
+  e.preventDefault();
+  mouseDown = true;
+  const t = e.touches[0];
+  const { x, y } = cellAt(t);
+  mouseVal = grid[y * cols + x] > 0 ? 0 : 1;
+  paint(t);
+}, { passive: false });
+
+glowCanvas.addEventListener('touchmove', (e) => {
+  e.preventDefault();
+  if (mouseDown) paint(e.touches[0]);
+}, { passive: false });
+
+window.addEventListener('touchend', () => mouseDown = false);
+
+// ─── Controls ───────────────────────────────────
+const btnPlay = document.getElementById('btnPlay');
+const btnStep = document.getElementById('btnStep');
+const btnClear = document.getElementById('btnClear');
+const btnSeed = document.getElementById('btnSeed');
+const speedSlider = document.getElementById('speed');
+
+btnPlay.addEventListener('click', () => {
+  running = !running;
+  btnPlay.textContent = running ? '▌▌ Pause' : '▶ Play';
+  btnPlay.classList.toggle('active', running);
+});
+
+btnStep.addEventListener('click', () => {
+  if (!running) { step(); render(); }
+});
+
+btnClear.addEventListener('click', () => {
+  grid.fill(0);
+  generation = 0;
+});
+
+btnSeed.addEventListener('click', () => {
+  seed();
+});
+
+speedSlider.addEventListener('input', () => {
+  fps = parseInt(speedSlider.value);
+});
+
+// Keyboard shortcuts
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'Space') { e.preventDefault(); btnPlay.click(); }
+  if (e.code === 'KeyR') btnSeed.click();
+  if (e.code === 'KeyC') btnClear.click();
+  if (e.code === 'ArrowRight' && !running) { step(); render(); }
+});
+
+// ─── Init ───────────────────────────────────────
+window.addEventListener('resize', () => { resize(); render(); });
+resize();
+seed();
+requestAnimationFrame(loop);
+
+// Fade controls on idle
+let idleTimer;
+const controls = document.getElementById('controls');
+function resetIdle() {
+  controls.style.opacity = '1';
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => { controls.style.opacity = '0.2'; }, 4000);
+}
+window.addEventListener('mousemove', resetIdle);
+window.addEventListener('touchstart', resetIdle);
+resetIdle();
+</script>
+</body>
+</html>
